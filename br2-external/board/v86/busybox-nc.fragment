@@ -1,0 +1,5 @@
+# BusyBox nc with -z (connect only), -w (timeout) and -v, like nc on Ubuntu.
+CONFIG_NC=y
+CONFIG_NC_SERVER=y
+CONFIG_NC_EXTRA=y
+CONFIG_NC_110_COMPAT=y

@@ -1,0 +1,7 @@
+[mysqld]
+user            = mysql
+pid-file        = /run/mysql/mysqld.pid
+datadir         = /var/lib/mysql
+bind-address    = 0.0.0.0
+max_connections = 20
+skip-name-resolve

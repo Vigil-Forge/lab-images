@@ -1,0 +1,11 @@
+config BR2_PACKAGE_UFW
+	bool "ufw"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_IPTABLES
+	help
+	  Uncomplicated Firewall: a Python front end for iptables.
+	  Buildroot has no ufw package and ufw's setup.py needs distutils
+	  (removed from Python 3.12), so this installs the same files to
+	  the same places as setup.py does, by hand.
+
+	  https://launchpad.net/ufw

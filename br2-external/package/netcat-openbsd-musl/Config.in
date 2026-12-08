@@ -1,0 +1,13 @@
+config BR2_PACKAGE_NETCAT_OPENBSD_MUSL
+	bool "netcat-openbsd (musl)"
+	depends on BR2_PACKAGE_LIBBSD_ARCH_SUPPORTS
+	depends on !BR2_STATIC_LIBS # libbsd
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_USE_WCHAR # libbsd
+	select BR2_PACKAGE_LIBBSD
+	help
+	  Buildroot's netcat-openbsd (Debian 1.234-1, the nc Ubuntu ships)
+	  without its glibc-only restriction, to try it on musl. It prints
+	  "Connection refused" for a closed port and times out on a filtered
+	  one, like Ubuntu: the core of the open/closed/filtered lesson.
+	  Replaces BusyBox's nc at /usr/bin/nc.

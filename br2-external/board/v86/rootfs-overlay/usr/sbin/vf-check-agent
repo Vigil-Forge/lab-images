@@ -1,0 +1,8 @@
+#!/bin/sh
+# Root shell on ttyS1 for the page's checks: no echo, no prompt, so the page
+# only receives command output (framed by markers it builds at run time).
+# It announces VF-READY itself: only now is someone reading ttyS1.
+stty -echo 2>/dev/null
+while [ ! -f /run/vf-ready ]; do sleep 0.2; done
+echo "VF-READY $(cat /run/vf-ready)"
+PS1='' exec /bin/sh

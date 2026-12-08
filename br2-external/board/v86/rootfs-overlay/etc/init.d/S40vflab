@@ -1,0 +1,34 @@
+#!/bin/sh
+# Network and roles for the lab, from the kernel command line:
+#   vf.layout=a vf.role=db01|scanner   one guest per machine (inbrowser network)
+#   vf.layout=b                         one guest, db01 + scanner network namespaces
+[ "$1" = "start" ] || exit 0
+LAYOUT=""; ROLE=""
+for w in $(cat /proc/cmdline); do
+	case "$w" in
+		vf.layout=*) LAYOUT="${w#*=}" ;;
+		vf.role=*) ROLE="${w#*=}" ;;
+	esac
+done
+DB=10.20.0.5; SCAN=10.20.0.40
+printf '127.0.0.1 localhost\n%s db01\n%s scanner atlas-scanner\n' "$DB" "$SCAN" > /etc/hosts
+ip link set lo up
+
+if [ "$LAYOUT" = "b" ]; then
+	hostname vflab
+	ip netns add db01; ip netns add scanner
+	ip link add veth-db type veth peer name veth-scan
+	ip link set veth-db netns db01; ip link set veth-scan netns scanner
+	ip netns exec db01 sh -c "ip link set lo up; ip addr add $DB/24 dev veth-db; ip link set veth-db up"
+	ip netns exec scanner sh -c "ip link set lo up; ip addr add $SCAN/24 dev veth-scan; ip link set veth-scan up"
+	ip netns exec db01 /usr/sbin/vf-mariadb start
+else
+	case "$ROLE" in db01) ADDR=$DB ;; scanner) ADDR=$SCAN ;; *) ROLE=db01; ADDR=$DB ;; esac
+	hostname "$ROLE"
+	ip link set eth0 up
+	ip addr add "$ADDR/24" dev eth0
+	[ "$ROLE" = "db01" ] && /usr/sbin/vf-mariadb start
+fi
+# Readiness is announced by the check agent on ttyS1 once it is listening
+# (init starts it after rcS): a message sent before that would be lost.
+echo "layout=${LAYOUT:-a} role=${ROLE:-both}" > /run/vf-ready

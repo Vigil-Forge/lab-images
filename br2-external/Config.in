@@ -1,0 +1,2 @@
+source "$BR2_EXTERNAL_VIGILFORGE_LAB_PATH/package/ufw/Config.in"
+source "$BR2_EXTERNAL_VIGILFORGE_LAB_PATH/package/netcat-openbsd-musl/Config.in"

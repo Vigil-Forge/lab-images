@@ -1,0 +1,65 @@
+# v86 emulates a 32-bit PC: serial console, virtio NIC on PCI.
+CONFIG_SERIAL_8250=y
+CONFIG_SERIAL_8250_CONSOLE=y
+CONFIG_VIRTIO=y
+CONFIG_VIRTIO_PCI=y
+CONFIG_VIRTIO_NET=y
+CONFIG_NE2K_PCI=y
+
+# Small, self-contained kernel: rootfs embedded as an xz initramfs.
+# The root filesystem is NOT embedded in the kernel: v86 loads it as a
+# separate, uncompressed initrd (vflab.cpio). The web server compresses the
+# download (gzip/br) and the browser unpacks it natively, so the emulated CPU
+# never decompresses the filesystem (xz inside the guest doubled boot time).
+# Kernel compression is chosen by Buildroot (BR2_LINUX_KERNEL_LZ4, fast).
+CONFIG_BLK_DEV_INITRD=y
+
+# Layout B: two network namespaces joined by a veth pair.
+CONFIG_NAMESPACES=y
+CONFIG_NET_NS=y
+CONFIG_VETH=y
+
+# nmap raw scans.
+CONFIG_PACKET=y
+
+# Netfilter for ufw (iptables legacy backend) ...
+# The legacy options must be set HERE: Buildroot's iptables package only
+# enables them after this fragment is merged, by which time options that
+# depend on them (REJECT, MANGLE) have already been dropped.
+CONFIG_NETFILTER_XTABLES_LEGACY=y
+CONFIG_IP_NF_IPTABLES_LEGACY=y
+CONFIG_NETFILTER=y
+CONFIG_NETFILTER_ADVANCED=y
+CONFIG_NF_CONNTRACK=y
+CONFIG_NETFILTER_XTABLES=y
+CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y
+CONFIG_NETFILTER_XT_MATCH_COMMENT=y
+CONFIG_NETFILTER_XT_MATCH_CONNTRACK=y
+CONFIG_NETFILTER_XT_MATCH_LIMIT=y
+CONFIG_NETFILTER_XT_MATCH_MULTIPORT=y
+CONFIG_NETFILTER_XT_MATCH_RECENT=y
+CONFIG_NETFILTER_XT_MATCH_STATE=y
+CONFIG_NETFILTER_XT_TARGET_LOG=y
+CONFIG_NF_LOG_IPV4=y
+CONFIG_IP_NF_IPTABLES=y
+CONFIG_IP_NF_FILTER=y
+CONFIG_IP_NF_TARGET_REJECT=y
+CONFIG_IP_NF_MANGLE=y
+# ... and nftables, the fallback if ufw does not work.
+CONFIG_NF_TABLES=y
+# NF_TABLES_INET needs IPv6, which the lab disables; IPv4 tables suffice.
+CONFIG_NF_TABLES_IPV4=y
+CONFIG_NFT_CT=y
+CONFIG_NFT_REJECT=y
+CONFIG_NFT_LOG=y
+CONFIG_NFT_LIMIT=y
+
+# The lab has no IPv6 network.
+# CONFIG_IPV6 is not set
+
+# Not needed in a lab guest; keeps the kernel small.
+# CONFIG_SOUND is not set
+# CONFIG_USB_SUPPORT is not set
+# CONFIG_DRM is not set
+# CONFIG_WLAN is not set
+# CONFIG_WIRELESS is not set
