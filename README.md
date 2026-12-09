@@ -105,7 +105,7 @@ Go to **Actions → build → Run workflow**, enter a new tag `vX.Y.Z`, mode `re
 Then prove it is reproducible: run the workflow again with the same tag and mode `verify`. It rebuilds the release's commit and fails unless every file is byte-identical to the published one. Mode `test` builds without publishing (the files are a workflow artifact for 3 days).
 
 - The `build` job runs with read-only permissions.
-- The `release` job is the only one that can write: it verifies the checksums, creates the attestation, then creates the tag and the release.
+- The `release` job is the only one that can write: it verifies the checksums, creates the tag at the commit it built, creates the attestation, then the release.
 - The workflow uses no secrets, and every action is pinned to a full commit SHA. Dependabot proposes updates.
 
 `main` is protected: changes go through pull requests, and force-pushes are blocked.
@@ -116,7 +116,7 @@ Three settings guard what the app pins. They live in the repository settings, no
 
 - **Environment `release`** (Settings → Environments): the `release` job waits for a required reviewer (no self-review block, no admin bypass), and only `main` may deploy to it. The job also stops if it was not started from `main`.
 - **Tag ruleset** (Settings → Rules → Rulesets), kept as JSON in `.github/rulesets/release-tags-locked.json`: nobody, admins included, may move (update, force-push) or delete a `v*` tag. A published version always points at the commit it was built from, which is what `verify` rebuilds. To apply or restore it: `gh api repos/Vigil-Forge/lab-images/rulesets --method POST --input .github/rulesets/release-tags-locked.json`.
-- **Tag creation is not restricted.** GitHub refuses GitHub Actions as a bypass actor for this repository (HTTP 422), so a "only Actions creates `v*`" ruleset is not possible. Instead, a `release` run fails if its tag already exists. Tag authenticity therefore relies on three things together:
+- **Tag creation is not restricted.** GitHub refuses GitHub Actions as a bypass actor for this repository (HTTP 422), so a "only Actions creates `v*`" ruleset is not possible. Instead, a `release` run fails early if its tag already exists, and the `release` job creates the tag itself through the API at the commit it built (refused with 422 if the tag appeared meanwhile) before `gh release create --verify-tag`, which never creates a tag. If a step after the tag fails, that version is used up (the tag is locked): release the next one. Tag authenticity therefore relies on three things together:
   1. the **build-provenance attestation**: `gh attestation verify` proves a file was built by this workflow, from which commit;
   2. the **sha256 pin** in the VigilForge app: it serves only the exact files it pinned, whatever a tag points at later;
   3. the **locked tags**: once published, a tag can't be moved or deleted.
