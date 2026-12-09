@@ -13,8 +13,9 @@
 # Protection (repository settings, see README "Publishing a release"):
 #   - the release job runs in the "release" environment: it waits for a
 #     required reviewer, and only main may deploy to it;
-#   - tag rulesets (.github/rulesets/): only GitHub Actions may create v*
-#     tags; nobody can move or delete one.
+#   - tag ruleset (.github/rulesets/): nobody can move or delete a v* tag.
+#     GitHub does not let this repository restrict tag CREATION to Actions,
+#     so a release refuses a tag that already exists (step below).
 # verify and test never enter the release environment and stay read-only.
 name: build
 # Shown as the run's title, also on the approval screen.
@@ -67,6 +68,11 @@ jobs:
           exists=no
           gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && exists=yes
           if [[ "$MODE" == release && "$exists" == yes ]]; then echo "::error::release $VERSION already exists"; exit 1; fi
+          # Anyone with write access can create a tag, so a release never
+          # reuses one: gh release create would take its commit, not ours.
+          if [[ "$MODE" == release ]] && gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" >/dev/null 2>&1; then
+            echo "::error::tag $VERSION already exists without a release; check who created it"; exit 1
+          fi
           if [[ "$MODE" == verify && "$exists" == no ]]; then echo "::error::release $VERSION does not exist"; exit 1; fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
@@ -215,6 +221,19 @@ jobs:
       - name: Verify checksums
         run: cd dist && sha256sum -c SHA256SUMS
 
+      # The tag is created here, at the commit that was built, and nowhere
+      # else. The API refuses (422) if the tag appeared during the build or
+      # the approval wait, so the release can't land on someone else's tag.
+      # Tags are locked: if a later step fails, this version is used up;
+      # release the next one.
+      - name: Create the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST \
+            -f ref="refs/tags/$VERSION" -f sha="$GITHUB_SHA" --jq '.ref + " -> " + .object.sha'
+
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: "dist/vflab-*"
@@ -234,6 +253,7 @@ jobs:
             cat dist/SHA256SUMS
             echo '```'
           } > notes.md
+          # --verify-tag: use the tag created above, never create one
           gh release create "$VERSION" dist/* \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Lab guest ${VERSION}" --notes-file notes.md
