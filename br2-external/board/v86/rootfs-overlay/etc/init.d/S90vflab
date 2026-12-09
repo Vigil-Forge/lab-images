@@ -1,0 +1,6 @@
+#!/bin/sh
+# The guest is up. The check agent on ttyS1 announces VF-READY once this file
+# exists (init starts it after rcS; a message sent before that would be lost).
+# The page then sends the lesson's setup script over the same channel.
+[ "$1" = "start" ] || exit 0
+echo "linux" > /run/vf-ready

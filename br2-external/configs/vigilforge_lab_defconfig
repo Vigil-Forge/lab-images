@@ -1,9 +1,9 @@
-# VigilForge in-browser lab guest (v86, 32-bit PC).
-# No Nmap: its licence (NPSL) does not allow shipping it in this image.
-# Port checks use netcat-openbsd (Ubuntu's nc) and the vf-probe script.
+# VigilForge in-browser lab guest (v86, 32-bit PC), Linux lessons image.
+# BusyBox for the base system, GNU coreutils (ls, chmod, chown, stat, id ...
+# behave and print as on Ubuntu), and shadow (useradd, groupadd, usermod,
+# gpasswd, passwd, su). No network stack tools: the guest has no network card.
 BR2_x86_i686=y
 BR2_TOOLCHAIN_BUILDROOT_MUSL=y
-BR2_TOOLCHAIN_BUILDROOT_CXX=y
 # Same inputs -> same bytes: timestamps from SOURCE_DATE_EPOCH, no build paths.
 BR2_REPRODUCIBLE=y
 BR2_TARGET_GENERIC_HOSTNAME="vflab"
@@ -27,13 +27,10 @@ BR2_TARGET_ROOTFS_CPIO=y
 BR2_TARGET_ROOTFS_CPIO_NONE=y
 # BR2_TARGET_ROOTFS_INITRAMFS is not set
 # BR2_TARGET_ROOTFS_TAR is not set
+# coreutils is listed only when BusyBox's alternatives are shown; where both
+# provide a command, the coreutils one is installed.
 BR2_PACKAGE_BUSYBOX_SHOW_OTHERS=y
-BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_VIGILFORGE_LAB_PATH)/board/v86/busybox-nc.fragment"
-BR2_PACKAGE_IPROUTE2=y
-BR2_PACKAGE_IPTABLES=y
-BR2_PACKAGE_NFTABLES=y
-BR2_PACKAGE_SOCAT=y
-BR2_PACKAGE_PYTHON3=y
-BR2_PACKAGE_PYTHON3_PYC_ONLY=y
-BR2_PACKAGE_UFW=y
-BR2_PACKAGE_NETCAT_OPENBSD_MUSL=y
+BR2_PACKAGE_COREUTILS=y
+BR2_PACKAGE_SHADOW=y
+# /etc/gshadow, so gpasswd works as on Ubuntu.
+BR2_PACKAGE_SHADOW_SHADOWGRP=y

@@ -1,3 +1,0 @@
-#!/bin/sh
-# Run a command as db01: on its own VM (layout A) or in the db01 netns (layout B).
-if [ -e /run/netns/db01 ]; then exec ip netns exec db01 sh -c "$*"; else exec sh -c "$*"; fi

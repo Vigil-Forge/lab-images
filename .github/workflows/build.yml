@@ -1,8 +1,13 @@
-# Build the lab guest image with Buildroot and publish it as a release:
-# kernel, root filesystem, `make legal-info` (licences and the corresponding
-# sources), SHA256SUMS, and a signed build-provenance attestation.
+# Build the lab guest image with Buildroot (and its BIOS with SeaBIOS) and
+# publish it as a release: kernel, root filesystem, BIOS, `make legal-info`
+# (licences and the corresponding sources), the SeaBIOS source, SHA256SUMS,
+# and a signed build-provenance attestation.
 #
-# Run by hand: Actions -> build -> Run workflow, with a new version tag.
+# Run by hand: Actions -> build -> Run workflow.
+#   mode=release  build from the selected branch and publish a NEW tag
+#   mode=verify   rebuild an EXISTING release from its tag and fail unless
+#                 every file is byte-identical to the published one
+#   mode=test     build only (artifact kept 3 days), publish nothing
 # No secrets: the release job uses the workflow's own GITHUB_TOKEN.
 name: build
 
@@ -10,9 +15,15 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag to create, e.g. v1.0.0 (must not exist yet)"
+        description: "Release tag, e.g. v1.0.0 (release: must not exist yet; verify: must exist)"
         required: true
         type: string
+      mode:
+        description: "release, verify or test"
+        required: true
+        default: release
+        type: choice
+        options: [release, verify, test]
 
 # Read-only by default; only the release job gets more.
 permissions:
@@ -25,6 +36,8 @@ concurrency:
 env:
   BR_VERSION: "2026.08.2"
   BR_SHA256: "bc9497c8e3a734c277e541e2f7fcf9a6275dc92f75bd2f753b05981c54be8705"
+  SEABIOS_VERSION: "1.16.2"
+  SEABIOS_SHA256: "efa8d529442ad168056f94ac6666b1b3543c62ff7af6d9e020561f4d0e32f959"
 
 jobs:
   build:
@@ -37,16 +50,20 @@ jobs:
         id: version
         env:
           VERSION: ${{ inputs.version }}
+          MODE: ${{ inputs.mode }}
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must look like v1.2.3"; exit 1; }
-          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "::error::release $VERSION already exists"; exit 1
-          fi
+          exists=no
+          gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && exists=yes
+          if [[ "$MODE" == release && "$exists" == yes ]]; then echo "::error::release $VERSION already exists"; exit 1; fi
+          if [[ "$MODE" == verify && "$exists" == no ]]; then echo "::error::release $VERSION does not exist"; exit 1; fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      # verify rebuilds the commit the release was made from (its tag).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.mode == 'verify' && inputs.version || github.sha }}
           persist-credentials: false
 
       - name: Free disk space
@@ -79,6 +96,25 @@ jobs:
       - name: Licences and sources (make legal-info)
         run: make -C out legal-info
 
+      # SeaBIOS (LGPL-3.0) is the BIOS v86 boots; Buildroot does not build it.
+      # Built from the release tarball, OUTSIDE this git checkout: its version
+      # script would otherwise read this repository's `git describe`. A tarball
+      # build with EXTRAVERSION set is a "clean" build: no date or hostname.
+      - name: Build SeaBIOS (checksum pinned)
+        run: |
+          src="$RUNNER_TEMP/seabios"
+          mkdir -p "$src"
+          curl -fsSL --retry 3 -o "$src/seabios-${SEABIOS_VERSION}.tar.gz" \
+            "https://www.seabios.org/downloads/seabios-${SEABIOS_VERSION}.tar.gz"
+          echo "${SEABIOS_SHA256}  $src/seabios-${SEABIOS_VERSION}.tar.gz" | sha256sum -c -
+          tar -xzf "$src/seabios-${SEABIOS_VERSION}.tar.gz" -C "$src"
+          cp seabios/seabios.config "$src/seabios-${SEABIOS_VERSION}/.config"
+          make -C "$src/seabios-${SEABIOS_VERSION}" olddefconfig
+          make -C "$src/seabios-${SEABIOS_VERSION}" EXTRAVERSION=-vigilforge
+          mkdir -p seabios-out
+          cp "$src/seabios-${SEABIOS_VERSION}/out/bios.bin" "$src/seabios-${SEABIOS_VERSION}/out/vgabios.bin" seabios-out/
+          cp "$src/seabios-${SEABIOS_VERSION}.tar.gz" seabios/seabios.config seabios-out/
+
       - name: Package
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -87,12 +123,33 @@ jobs:
           mkdir dist
           cp out/images/bzImage "dist/vflab-${VERSION}.bzImage"
           cp out/images/rootfs.cpio "dist/vflab-${VERSION}.cpio"
+          cp seabios-out/bios.bin "dist/vflab-${VERSION}-seabios.bin"
+          cp seabios-out/vgabios.bin "dist/vflab-${VERSION}-vgabios.bin"
           cp out/legal-info/manifest.csv "dist/vflab-${VERSION}-manifest.csv"
           tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
             -cf "dist/vflab-${VERSION}-legal-info.tar" -C out legal-info
+          # SeaBIOS corresponding source: the release tarball and the config.
+          tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
+            -cf "dist/vflab-${VERSION}-seabios-source.tar" -C seabios-out \
+            "seabios-${SEABIOS_VERSION}.tar.gz" seabios.config
           (cd dist && sha256sum vflab-* > SHA256SUMS)
           cat dist/SHA256SUMS
           ls -lh dist
+
+      - name: Compare with the published release (verify)
+        if: inputs.mode == 'verify'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir published
+          echo "Published:"; cat published/SHA256SUMS
+          echo "Rebuilt:";   cat dist/SHA256SUMS
+          if diff -u published/SHA256SUMS dist/SHA256SUMS; then
+            echo "Reproducible: every file of $VERSION is byte-identical."
+          else
+            echo "::error::rebuild of $VERSION differs from the release (see the diff above)"; exit 1
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -104,6 +161,7 @@ jobs:
 
   release:
     needs: build
+    if: inputs.mode == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -129,10 +187,10 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           {
-            echo "VigilForge lab guest ${VERSION}, built by run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} from commit ${GITHUB_SHA}, Buildroot ${BR_VERSION}."
+            echo "VigilForge lab guest ${VERSION}, built by run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} from commit ${GITHUB_SHA}, Buildroot ${BR_VERSION}, SeaBIOS ${SEABIOS_VERSION}."
             echo
             echo "Verify: \`sha256sum -c SHA256SUMS\` and \`gh attestation verify vflab-${VERSION}.bzImage --repo ${GITHUB_REPOSITORY}\`."
-            echo "Licences and the corresponding source code: vflab-${VERSION}-legal-info.tar (see README)."
+            echo "Licences and the corresponding source code: vflab-${VERSION}-legal-info.tar and vflab-${VERSION}-seabios-source.tar (see README)."
             echo
             echo '```'
             cat dist/SHA256SUMS

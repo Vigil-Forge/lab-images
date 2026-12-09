@@ -1,3 +1,0 @@
-#!/bin/sh
-# The lab shell is already root; keep "sudo ..." mission commands working.
-exec "$@"
