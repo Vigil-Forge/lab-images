@@ -109,3 +109,23 @@ Then prove it is reproducible: run the workflow again with the same tag and mode
 - The workflow uses no secrets, and every action is pinned to a full commit SHA. Dependabot proposes updates.
 
 `main` is protected: changes go through pull requests, and force-pushes are blocked.
+
+### Release protection
+
+Three settings guard what the app pins. They live in the repository settings, not in the workflow, so a pull request can't turn them off:
+
+- **Environment `release`** (Settings → Environments): the `release` job waits for a required reviewer (no self-review block, no admin bypass), and only `main` may deploy to it. The job also stops if it was not started from `main`.
+- **Tag rulesets** (Settings → Rules → Rulesets), kept as JSON in `.github/rulesets/`:
+  - `release-tags-create.json`: only GitHub Actions (the `release` job) may create a `v*` tag;
+  - `release-tags-locked.json`: nobody, admins included, may move (update, force-push) or delete a `v*` tag. A published version always points at the commit it was built from, which is what `verify` rebuilds.
+
+  To apply or restore them: `gh api repos/Vigil-Forge/lab-images/rulesets --method POST --input .github/rulesets/release-tags-create.json` (same for `release-tags-locked.json`).
+- `verify` and `test` never enter the environment and only read (`contents: read`).
+
+**Approving a release.** The run waits with *Review deployments*. Before approving, open the run and check, in its title and its *Summary*:
+
+1. the title reads `release vX.Y.Z from main`: the version you meant, from `main`;
+2. *Commit built* is the head of `main` you reviewed (`git ls-remote origin main`);
+3. the Buildroot and SeaBIOS versions are the expected ones.
+
+Then *Review deployments* → tick `release` → *Approve and deploy*. If anything differs, *Reject*: nothing is published.

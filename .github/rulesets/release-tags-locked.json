@@ -1,0 +1,8 @@
+{
+  "name": "release tags: nobody moves or deletes v*",
+  "target": "tag",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+  "rules": [ { "type": "update" }, { "type": "non_fast_forward" }, { "type": "deletion" } ],
+  "bypass_actors": []
+}
