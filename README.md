@@ -4,17 +4,24 @@ The Linux guest that runs VigilForge's hands-on lessons **inside the learner's b
 
 This repository holds only:
 
-- `br2-external/`: the [Buildroot](https://buildroot.org) configuration (defconfig, kernel and BusyBox fragments, two extra packages, a root-filesystem overlay);
-- `.github/workflows/build.yml`: the workflow that builds the image on GitHub Actions and publishes it as a release;
+- `br2-external/`: the [Buildroot](https://buildroot.org) configuration (defconfig, kernel fragment, a root-filesystem overlay, and two package recipes kept for the network lab images, not used by this one);
+- `seabios/seabios.config`: the [SeaBIOS](https://www.seabios.org) configuration v86 uses (copied from v86), for the BIOS the guest boots with;
+- `.github/workflows/build.yml`: the workflow that builds the image and the BIOS on GitHub Actions and publishes them as a release;
 - this README.
 
 Images are never built on a laptop. Every published image comes from the workflow and carries a build attestation.
 
 ## What is in the image
 
-A 32-bit (i686) Linux, built with musl, with BusyBox, iproute2, iptables, nftables, ufw (with the Python it needs), socat and netcat-openbsd (the `nc` Ubuntu ships). A root shell opens on the first serial port. The lab's check agent listens on the second one. See `br2-external/board/v86/` for the details.
+A 32-bit (i686) Linux for the **Linux lessons** (users, groups, permissions, files), built with musl:
 
-The image contains **no Nmap**. Its licence (the NPSL) does not allow shipping it here, so port checks use `nc` and the `vf-probe` script.
+- BusyBox for the base system;
+- GNU coreutils, so `ls -l`, `chmod`, `chown`, `stat` and `id` behave and print as on Ubuntu;
+- shadow: `useradd`, `groupadd`, `usermod`, `gpasswd`, `passwd`, `su`, with `/etc/shadow` and `/etc/gshadow`.
+
+There is **no network stack tooling and no network card**: the guest cannot reach anything. A root shell opens on the first serial port. The lab's check agent listens on the second one. See `br2-external/board/v86/` for the details.
+
+Releases up to v0.1.1 were the network-lab image (iptables, ufw, netcat). Its configuration is in the git history (tag `v0.1.1`) and will come back as a separate image for the network lessons.
 
 ## Release assets
 
@@ -24,6 +31,8 @@ Each release `vX.Y.Z` has:
 |---|---|
 | `vflab-vX.Y.Z.bzImage` | Linux kernel (lz4) |
 | `vflab-vX.Y.Z.cpio` | Root filesystem, loaded by v86 as the initrd (uncompressed: the web server compresses it) |
+| `vflab-vX.Y.Z-seabios.bin`, `vflab-vX.Y.Z-vgabios.bin` | SeaBIOS 1.16.2 BIOS and VGA BIOS, built with `seabios/seabios.config` |
+| `vflab-vX.Y.Z-seabios-source.tar` | SeaBIOS corresponding source: the release tarball and the configuration |
 | `vflab-vX.Y.Z-manifest.csv` | Every package in the image with its version and licence (Buildroot `legal-info` manifest) |
 | `vflab-vX.Y.Z-legal-info.tar` | `make legal-info` output: licence texts and the complete corresponding source code, with patches |
 | `SHA256SUMS` | SHA-256 of every file above |
@@ -44,16 +53,16 @@ VigilForge pins the SHA-256 of the exact release assets it serves, so a changed 
 
 The image is a collection of separate programs, each under its own licence. The authoritative list is the release's `manifest.csv`. The main ones:
 
-- Linux kernel, BusyBox, iproute2, iptables, nftables, socat: **GPL-2.0** (some parts GPL-2.0+)
-- ufw: **GPL-3.0**
+- Linux kernel, BusyBox: **GPL-2.0** (some parts GPL-2.0+)
+- GNU coreutils: **GPL-3.0+**
+- shadow: **BSD-3-Clause**
+- SeaBIOS: **LGPL-3.0**
 - musl: **MIT**
-- Python: **PSF-2.0**
-- netcat-openbsd, libbsd: **BSD** licences
-- GCC runtime libraries (libgcc, libstdc++): **GPL-3.0 with the GCC Runtime Library Exception**
+- GCC runtime library (libgcc): **GPL-3.0 with the GCC Runtime Library Exception**
 
-**Source code:** for every release, the complete corresponding source code of all the software in the image is in that release's `vflab-vX.Y.Z-legal-info.tar`, under `sources/` (target packages) and `host-sources/` (build tools). It sits next to the binaries, from the same build. It stays published for as long as the release does.
+**Source code:** for every release, the complete corresponding source code of all the software in the image is in that release's `vflab-vX.Y.Z-legal-info.tar`, under `sources/` (target packages) and `host-sources/` (build tools). The BIOS source is in `vflab-vX.Y.Z-seabios-source.tar`. It sits next to the binaries, from the same build. It stays published for as long as the release does.
 
-**This repository's own files** (the Buildroot configuration, overlay scripts, package recipes and workflow) are released under **GPL-2.0-or-later**, like Buildroot itself. The exception is `br2-external/package/netcat-openbsd-musl/b64_ntop.c`, which is BSD-3-Clause like netcat-openbsd.
+**This repository's own files** (the Buildroot configuration, overlay scripts, package recipes and workflow) are released under **GPL-2.0-or-later**, like Buildroot itself. The exceptions are `br2-external/package/netcat-openbsd-musl/b64_ntop.c` (BSD-3-Clause, like netcat-openbsd) and `seabios/seabios.config` (from v86, BSD-2-Clause).
 
 ## Rebuild it yourself
 
@@ -77,13 +86,23 @@ make -C out BR2_JLEVEL="$(nproc)"        # about 1-2 hours; on low-memory machin
 make -C out legal-info
 
 sha256sum out/images/bzImage out/images/rootfs.cpio
+
+# The BIOS: from the SeaBIOS release tarball, outside the git checkout
+# (its version script reads `git describe`), with EXTRAVERSION set.
+cd /tmp && curl -fsSLO https://www.seabios.org/downloads/seabios-1.16.2.tar.gz
+echo "efa8d529442ad168056f94ac6666b1b3543c62ff7af6d9e020561f4d0e32f959  seabios-1.16.2.tar.gz" | sha256sum -c -
+tar -xzf seabios-1.16.2.tar.gz && cp "$OLDPWD/seabios/seabios.config" seabios-1.16.2/.config
+make -C seabios-1.16.2 olddefconfig && make -C seabios-1.16.2 EXTRAVERSION=-vigilforge
+sha256sum seabios-1.16.2/out/bios.bin seabios-1.16.2/out/vgabios.bin
 ```
 
 The configuration sets `BR2_REPRODUCIBLE=y`, and timestamps come from the commit date (`SOURCE_DATE_EPOCH`). The intent is that the same commit, Buildroot version and host give the same bytes as the release. If yours differ, please open an issue with your `sha256sum` output and host details.
 
 ## Publishing a release (maintainers)
 
-Go to **Actions → build → Run workflow** and enter a new tag, `vX.Y.Z`.
+Go to **Actions → build → Run workflow**, enter a new tag `vX.Y.Z`, mode `release`.
+
+Then prove it is reproducible: run the workflow again with the same tag and mode `verify`. It rebuilds the release's commit and fails unless every file is byte-identical to the published one. Mode `test` builds without publishing (the files are a workflow artifact for 3 days).
 
 - The `build` job runs with read-only permissions.
 - The `release` job is the only one that can write: it verifies the checksums, creates the attestation, then creates the tag and the release.
