@@ -115,11 +115,11 @@ Then prove it is reproducible: run the workflow again with the same tag and mode
 Three settings guard what the app pins. They live in the repository settings, not in the workflow, so a pull request can't turn them off:
 
 - **Environment `release`** (Settings → Environments): the `release` job waits for a required reviewer (no self-review block, no admin bypass), and only `main` may deploy to it. The job also stops if it was not started from `main`.
-- **Tag rulesets** (Settings → Rules → Rulesets), kept as JSON in `.github/rulesets/`:
-  - `release-tags-create.json`: only GitHub Actions (the `release` job) may create a `v*` tag;
-  - `release-tags-locked.json`: nobody, admins included, may move (update, force-push) or delete a `v*` tag. A published version always points at the commit it was built from, which is what `verify` rebuilds.
-
-  To apply or restore them: `gh api repos/Vigil-Forge/lab-images/rulesets --method POST --input .github/rulesets/release-tags-create.json` (same for `release-tags-locked.json`).
+- **Tag ruleset** (Settings → Rules → Rulesets), kept as JSON in `.github/rulesets/release-tags-locked.json`: nobody, admins included, may move (update, force-push) or delete a `v*` tag. A published version always points at the commit it was built from, which is what `verify` rebuilds. To apply or restore it: `gh api repos/Vigil-Forge/lab-images/rulesets --method POST --input .github/rulesets/release-tags-locked.json`.
+- **Tag creation is not restricted.** GitHub refuses GitHub Actions as a bypass actor for this repository (HTTP 422), so a "only Actions creates `v*`" ruleset is not possible. Instead, a `release` run fails if its tag already exists. Tag authenticity therefore relies on three things together:
+  1. the **build-provenance attestation**: `gh attestation verify` proves a file was built by this workflow, from which commit;
+  2. the **sha256 pin** in the VigilForge app: it serves only the exact files it pinned, whatever a tag points at later;
+  3. the **locked tags**: once published, a tag can't be moved or deleted.
 - `verify` and `test` never enter the environment and only read (`contents: read`).
 
 **Approving a release.** The run waits with *Review deployments*. Before approving, open the run and check, in its title and its *Summary*:

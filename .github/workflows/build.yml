@@ -13,8 +13,9 @@
 # Protection (repository settings, see README "Publishing a release"):
 #   - the release job runs in the "release" environment: it waits for a
 #     required reviewer, and only main may deploy to it;
-#   - tag rulesets (.github/rulesets/): only GitHub Actions may create v*
-#     tags; nobody can move or delete one.
+#   - tag ruleset (.github/rulesets/): nobody can move or delete a v* tag.
+#     GitHub does not let this repository restrict tag CREATION to Actions,
+#     so a release refuses a tag that already exists (step below).
 # verify and test never enter the release environment and stay read-only.
 name: build
 # Shown as the run's title, also on the approval screen.
@@ -67,6 +68,11 @@ jobs:
           exists=no
           gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && exists=yes
           if [[ "$MODE" == release && "$exists" == yes ]]; then echo "::error::release $VERSION already exists"; exit 1; fi
+          # Anyone with write access can create a tag, so a release never
+          # reuses one: gh release create would take its commit, not ours.
+          if [[ "$MODE" == release ]] && gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" >/dev/null 2>&1; then
+            echo "::error::tag $VERSION already exists without a release; check who created it"; exit 1
+          fi
           if [[ "$MODE" == verify && "$exists" == no ]]; then echo "::error::release $VERSION does not exist"; exit 1; fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
