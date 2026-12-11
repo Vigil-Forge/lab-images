@@ -4,7 +4,7 @@ The Linux guest that runs VigilForge's hands-on lessons **inside the learner's b
 
 This repository holds only:
 
-- `br2-external/`: the [Buildroot](https://buildroot.org) configuration (defconfig, kernel fragment, a root-filesystem overlay, and two package recipes kept for the network lab images, not used by this one);
+- `br2-external/`: the [Buildroot](https://buildroot.org) configuration (defconfig, kernel configuration, a root-filesystem overlay, one patch to shadow, and two package recipes kept for the network lab images, not used by this one);
 - `seabios/seabios.config`: the [SeaBIOS](https://www.seabios.org) configuration v86 uses (copied from v86), for the BIOS the guest boots with;
 - `.github/workflows/build.yml`: the workflow that builds the image and the BIOS on GitHub Actions and publishes them as a release;
 - this README.
@@ -17,7 +17,9 @@ A 32-bit (i686) Linux for the **Linux lessons** (users, groups, permissions, fil
 
 - BusyBox for the base system;
 - GNU coreutils, so `ls -l`, `chmod`, `chown`, `stat` and `id` behave and print as on Ubuntu;
-- shadow: `useradd`, `groupadd`, `usermod`, `gpasswd`, `passwd`, `su`, with `/etc/shadow` and `/etc/gshadow`.
+- shadow: `useradd`, `groupadd`, `usermod`, `gpasswd`, `passwd`, `su`, with `/etc/shadow` and `/etc/gshadow`. One patch (`br2-external/patches/shadow/`): `chpasswd` makes a new salt for every user, so two users with the same password get different hashes, as the lessons teach.
+
+The kernel is built from `make tinyconfig` plus only what the guest needs (`br2-external/board/v86/linux-tiny.config`): a much smaller kernel that boots about three times faster in the emulator. Buildroot uses the full configuration saved in `linux.defconfig`. After changing `linux-tiny.config`, regenerate it with `br2-external/board/v86/make-linux-defconfig.sh <clean kernel source tree>`, which also checks that every requested option made it in. At boot only `sysctl`, `network` (loopback) and the lab's own script run; syslog, klog, crond, module loading and the random-seed script are removed (`post-build.sh`). The kernel's random generator is ready without a saved seed, which the guest could never keep anyway.
 
 There is **no network stack tooling and no network card**: the guest cannot reach anything. A root shell opens on the first serial port. The lab's check agent listens on the second one. See `br2-external/board/v86/` for the details.
 

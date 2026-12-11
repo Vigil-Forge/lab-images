@@ -1,0 +1,20 @@
+From: VigilForge lab-images <74545888+OMAYMAETTABAI@users.noreply.github.com>
+Subject: [PATCH] chpasswd: a new salt for every user
+
+chpasswd computes the salt once, before reading its input, so every user
+changed in one run gets the same salt: two users with the same password get
+the same hash. passwd and newusers already make a salt per password. The lab
+teaches that salts make equal passwords hash differently, so the guest must
+show it.
+
+---
+--- a/src/chpasswd.c
++++ b/src/chpasswd.c
+@@ -560,6 +560,7 @@
+ 		struct passwd newpw;
+ 
+ 		if (salt) {
++			salt = get_salt();  /* a new salt for every user */
+ 			cp = pw_encrypt (newpwd, salt);
+ 			if (NULL == cp) {
+ 				fprintf (stderr,

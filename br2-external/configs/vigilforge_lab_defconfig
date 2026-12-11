@@ -13,12 +13,17 @@ BR2_TARGET_GENERIC_ISSUE="VigilForge lab guest"
 BR2_SYSTEM_DHCP=""
 BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_VIGILFORGE_LAB_PATH)/board/v86/rootfs-overlay"
 BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_VIGILFORGE_LAB_PATH)/board/v86/post-build.sh"
+# Patches for Buildroot packages, one directory per package (patches/shadow/...).
+BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_VIGILFORGE_LAB_PATH)/patches"
 # Kernel: the newest one this Buildroot release knows (fixed by the pinned
 # Buildroot version in the workflow), lz4 for a fast boot in the emulator.
+# Config: tinyconfig plus only what the lab needs (board/v86/linux-tiny.config,
+# turned into linux.defconfig by make-linux-defconfig.sh). The emulated CPU
+# boots it in a fraction of the time the generic i386 config took.
 BR2_LINUX_KERNEL=y
 BR2_LINUX_KERNEL_LATEST_VERSION=y
-BR2_LINUX_KERNEL_USE_ARCH_DEFAULT_CONFIG=y
-BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_VIGILFORGE_LAB_PATH)/board/v86/linux.fragment"
+BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
+BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_VIGILFORGE_LAB_PATH)/board/v86/linux.defconfig"
 BR2_LINUX_KERNEL_BZIMAGE=y
 BR2_LINUX_KERNEL_LZ4=y
 # Root filesystem: a separate, uncompressed cpio (v86 loads it as the initrd;
