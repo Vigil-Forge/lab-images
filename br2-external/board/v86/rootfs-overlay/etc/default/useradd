@@ -1,0 +1,12 @@
+# useradd defaults (shadow). The guest has no mail system: without
+# CREATE_MAIL_SPOOL=no, useradd -m prints "Creating mailbox file: No such file
+# or directory". The other lines are shadow's own defaults, written out because
+# once this file exists shadow falls back to GROUP=1000, a group the image
+# doesn't have.
+GROUP=100
+HOME=/home
+INACTIVE=-1
+EXPIRE=
+SHELL=/bin/sh
+SKEL=/etc/skel
+CREATE_MAIL_SPOOL=no
