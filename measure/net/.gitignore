@@ -1,0 +1,7 @@
+# Fetched or downloaded for a measurement run; never committed.
+web/libv86.js
+web/v86.wasm
+web/*.bin
+web/vflab*
+results/
+__pycache__/

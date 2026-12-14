@@ -1,0 +1,62 @@
+# VigilForge in-browser lab guest (v86, 32-bit PC), Networking lessons image:
+# the Linux lessons image (vigilforge_lab_defconfig) plus network namespaces,
+# iproute2, nftables, tcpdump, netcat, WireGuard and BIRD. Still no network
+# card: every "machine" is a namespace inside this one guest.
+BR2_x86_i686=y
+BR2_TOOLCHAIN_BUILDROOT_MUSL=y
+# Same inputs -> same bytes: timestamps from SOURCE_DATE_EPOCH, no build paths.
+BR2_REPRODUCIBLE=y
+BR2_TARGET_GENERIC_HOSTNAME="vflab"
+BR2_TARGET_GENERIC_ISSUE="VigilForge network lab guest"
+# Root shell on the serial console without a login prompt (inittab in the overlay).
+# BR2_TARGET_GENERIC_GETTY is not set
+BR2_SYSTEM_DHCP=""
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_VIGILFORGE_LAB_PATH)/board/v86/rootfs-overlay $(BR2_EXTERNAL_VIGILFORGE_LAB_PATH)/board/v86-net/rootfs-overlay"
+BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_VIGILFORGE_LAB_PATH)/board/v86/post-build.sh $(BR2_EXTERNAL_VIGILFORGE_LAB_PATH)/board/v86-net/post-build.sh"
+# Patches for Buildroot packages, one directory per package (patches/shadow/...).
+BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_VIGILFORGE_LAB_PATH)/patches"
+# Kernel: the newest one this Buildroot release knows (fixed by the pinned
+# Buildroot version in the workflow), lz4 for a fast boot in the emulator.
+# Config: tinyconfig plus only what the lab needs (board/v86/linux-tiny.config,
+# turned into linux.defconfig by make-linux-defconfig.sh). The emulated CPU
+# boots it in a fraction of the time the generic i386 config took.
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_LATEST_VERSION=y
+BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
+BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_VIGILFORGE_LAB_PATH)/board/v86-net/linux.defconfig"
+BR2_LINUX_KERNEL_BZIMAGE=y
+BR2_LINUX_KERNEL_LZ4=y
+# Root filesystem: a separate, uncompressed cpio (v86 loads it as the initrd;
+# the web server compresses the download).
+BR2_TARGET_ROOTFS_CPIO=y
+BR2_TARGET_ROOTFS_CPIO_NONE=y
+# BR2_TARGET_ROOTFS_INITRAMFS is not set
+# BR2_TARGET_ROOTFS_TAR is not set
+# coreutils is listed only when BusyBox's alternatives are shown; where both
+# provide a command, the coreutils one is installed.
+BR2_PACKAGE_BUSYBOX_SHOW_OTHERS=y
+BR2_PACKAGE_COREUTILS=y
+BR2_PACKAGE_SHADOW=y
+# /etc/gshadow, so gpasswd works as on Ubuntu.
+BR2_PACKAGE_SHADOW_SHADOWGRP=y
+# Networking labs: machines are network namespaces in this one guest (vf-net).
+# Routing: BIRD 2 (OSPF, static, birdc); FRR was measured and dropped (2026-12-14).
+BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_VIGILFORGE_LAB_PATH)/board/v86-net/busybox-net.fragment"
+BR2_PACKAGE_IPROUTE2=y
+BR2_PACKAGE_NFTABLES=y
+BR2_PACKAGE_TCPDUMP=y
+BR2_PACKAGE_NETCAT_OPENBSD_MUSL=y
+BR2_PACKAGE_WIREGUARD_TOOLS=y
+BR2_PACKAGE_BIRD=y
+BR2_PACKAGE_BIRD_CLIENT=y
+BR2_PACKAGE_BIRD_OSPF=y
+BR2_PACKAGE_BIRD_STATIC=y
+# BR2_PACKAGE_BIRD_BABEL is not set
+# BR2_PACKAGE_BIRD_BFD is not set
+# BR2_PACKAGE_BIRD_BGP is not set
+# BR2_PACKAGE_BIRD_MRT is not set
+# BR2_PACKAGE_BIRD_PERF is not set
+# BR2_PACKAGE_BIRD_PIPE is not set
+# BR2_PACKAGE_BIRD_RADV is not set
+# BR2_PACKAGE_BIRD_RIP is not set
+# BR2_PACKAGE_BIRD_RPKI is not set

@@ -1,0 +1,8 @@
+# Lesson 5: a database open on IPv6 while the firewall covers IPv4 only.
+machine atlas-db01
+machine atlas-scanner
+switch lan0
+port atlas-db01 eth0 lan0 192.0.2.10/24 2001:db8:10::10/64
+port atlas-scanner eth0 lan0 192.0.2.20/24 2001:db8:10::20/64
+run atlas-db01 nc -6 -lk 3306
+run atlas-db01 nc -lk 22

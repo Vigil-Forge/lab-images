@@ -1,7 +1,9 @@
-# Build the lab guest image with Buildroot (and its BIOS with SeaBIOS) and
-# publish it as a release: kernel, root filesystem, BIOS, `make legal-info`
-# (licences and the corresponding sources), the SeaBIOS source, SHA256SUMS,
-# and a signed build-provenance attestation.
+# Build the lab guest images with Buildroot (and their BIOS with SeaBIOS) and
+# publish them as one release: for each image a kernel, a root filesystem and
+# `make legal-info` (licences and the corresponding sources); the BIOS and the
+# SeaBIOS source; SHA256SUMS; and a signed build-provenance attestation.
+#   vflab-*      Linux lessons      (vigilforge_lab_defconfig)
+#   vflab-net-*  Networking lessons (vigilforge_labnet_defconfig), since v1.2.0
 #
 # Run by hand: Actions -> build -> Run workflow.
 #   mode=release  build from the selected branch and publish a NEW tag
@@ -100,17 +102,40 @@ jobs:
           echo "${BR_SHA256}  buildroot.tar.xz" | sha256sum -c -
           tar -xJf buildroot.tar.xz
 
-      - name: Configure
-        run: make -C "buildroot-${BR_VERSION}" O="$PWD/out" BR2_EXTERNAL="$PWD/br2-external" vigilforge_lab_defconfig
-
-      - name: Build
+      # Both images, one after the other, sharing the download directory.
+      # Each gets its own output directory; its build tree is removed once
+      # packaged, so the runner's disk holds one at a time.
+      - name: Configure and build the images
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          # Timestamps in the image come from the commit being built.
+          # Timestamps in the images come from the commit being built.
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          make -C out BR2_JLEVEL="$(nproc)"
-
-      - name: Licences and sources (make legal-info)
-        run: make -C out legal-info
+          mkdir -p dist
+          for img in lab:vflab net:vflab-net; do
+            name="${img%%:*}"; prefix="${img#*:}"
+            case "$name" in lab) defconfig=vigilforge_lab_defconfig ;; net) defconfig=vigilforge_labnet_defconfig ;; esac
+            out="$PWD/out-$name"
+            make -C "buildroot-${BR_VERSION}" O="$out" BR2_EXTERNAL="$PWD/br2-external" BR2_DL_DIR="$PWD/dl" "$defconfig"
+            make -C "$out" BR2_JLEVEL="$(nproc)" BR2_DL_DIR="$PWD/dl"
+            make -C "$out" BR2_DL_DIR="$PWD/dl" legal-info
+            if [[ "$name" == net ]]; then
+              # The network guest: 1000 Hz, no network card, no sit0.
+              cfg="$(ls "$out"/build/linux-*/.config)"
+              grep -x 'CONFIG_HZ=1000' "$cfg"
+              grep -x '# CONFIG_IPV6_SIT is not set' "$cfg"
+              if grep -E '^CONFIG_(NE2K_PCI|NE2000|E1000|8139[A-Z_]*|VIRTIO_NET|PCNET32|ETHERNET|WLAN|IPV6_SIT)=y' "$cfg"; then
+                echo "::error::network card driver or sit enabled in the net kernel"; exit 1
+              fi
+            fi
+            cp "$out/images/bzImage" "dist/${prefix}-${VERSION}.bzImage"
+            cp "$out/images/rootfs.cpio" "dist/${prefix}-${VERSION}.cpio"
+            cp "$out/legal-info/manifest.csv" "dist/${prefix}-${VERSION}-manifest.csv"
+            tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
+              -cf "dist/${prefix}-${VERSION}-legal-info.tar" -C "$out" legal-info
+            rm -rf "$out/build" "$out/host" "$out/target" "$out/staging"
+            df -h /
+          done
 
       # SeaBIOS (LGPL-3.0) is the BIOS v86 boots; Buildroot does not build it.
       # Built from the release tarball, OUTSIDE this git checkout: its version
@@ -136,14 +161,9 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          mkdir dist
-          cp out/images/bzImage "dist/vflab-${VERSION}.bzImage"
-          cp out/images/rootfs.cpio "dist/vflab-${VERSION}.cpio"
+          # One BIOS for both images.
           cp seabios-out/bios.bin "dist/vflab-${VERSION}-seabios.bin"
           cp seabios-out/vgabios.bin "dist/vflab-${VERSION}-vgabios.bin"
-          cp out/legal-info/manifest.csv "dist/vflab-${VERSION}-manifest.csv"
-          tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
-            -cf "dist/vflab-${VERSION}-legal-info.tar" -C out legal-info
           # SeaBIOS corresponding source: the release tarball and the config.
           tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
             -cf "dist/vflab-${VERSION}-seabios-source.tar" -C seabios-out \

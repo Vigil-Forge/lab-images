@@ -3,6 +3,10 @@
 # only receives command output (framed by markers it builds at run time).
 # It announces VF-READY itself: only now is someone reading ttyS1.
 stty -echo 2>/dev/null
+# init starts this shell with PATH=/sbin:/usr/sbin:/bin:/usr/bin and it is not
+# a login shell (no profile.d): add the lab tools' directory here, so checks
+# and setup scripts find vf-net and vf-enter like the learner does.
+PATH="/usr/local/bin:$PATH"; export PATH
 while [ ! -f /run/vf-ready ]; do sleep 0.2; done
 echo "VF-READY $(cat /run/vf-ready)"
 PS1='' exec /bin/sh

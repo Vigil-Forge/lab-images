@@ -1,0 +1,7 @@
+#!/bin/sh
+# vf-enter MACHINE: a shell inside one machine of the lab. The prompt shows the
+# machine's name (its own hostname, in its own UTS namespace). exit leaves it.
+m="${1:-}"
+[ -n "$m" ] || { echo "usage: vf-enter MACHINE  (machines: $(ip netns list | cut -d' ' -f1 | tr '\n' ' '))" >&2; exit 1; }
+[ -e "/run/netns/$m" ] || { echo "vf-enter: no machine called $m (vf-net ls lists them)" >&2; exit 1; }
+exec ip netns exec "$m" unshare -u sh -c 'hostname "$1"; exec sh -l' vf-enter "$m"
