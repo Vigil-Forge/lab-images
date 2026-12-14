@@ -15,6 +15,12 @@ interface but lo before a topology, and only lo plus the topology's own
 interfaces after it; the IPv6 lesson (5); WireGuard (10); BIRD OSPF
 convergence, a rogue neighbour and OSPF authentication (9); the Wi-Fi
 capture (3); guest and tab memory; CSP violations.
+
+Memory: the netem and lesson pass runs RUNS times in a new tab each time;
+the pass mark is the HIGHEST tab peak of those runs, at most BUDGET_MB
+(one run is not enough: two runs of v1.2.0 peaked at 712 and 629 MB). Each
+run records the command during which its peak was seen. Exits 1 if the
+highest peak is over budget.
 """
 import functools
 import gzip
@@ -32,6 +38,8 @@ from playwright.sync_api import sync_playwright
 SITE, OUT = Path(sys.argv[1]), Path(sys.argv[2])
 TOPO = Path(__file__).resolve().parents[2] / "br2-external/board/v86-net/rootfs-overlay/usr/share/vflab/topo"
 R = {"files": {}, "kernels": {}}
+RUNS = 3
+BUDGET_MB = 700
 
 
 def serve():
@@ -62,6 +70,7 @@ class Tab:
         self.cdp = self.ctx.new_cdp_session(self.page)
         self.set_cpu(cpu)
         self.peak = 0
+        self.peak_at = ""
         self.page.goto(f"{url}?k={kernel}")
         # Poll with evaluate (CDP, not subject to the page's CSP): Playwright's
         # wait_for_function builds its predicate with eval, which the CSP blocks.
@@ -87,16 +96,17 @@ class Tab:
         # (Each command runs in a ( ) subshell; the guest tty cuts lines at 4 KB.)
         cmd = cmd + "\n"
         r = self.page.evaluate("([c, t]) => window.vf.run(c, t)", [cmd, timeout])
-        self.sample()
+        self.sample(cmd)
         return r
 
-    def sample(self):
+    def sample(self, cmd=""):
         rss = 0
         for p in psutil.process_iter(["cmdline", "memory_info"]):
             cl = " ".join(p.info["cmdline"] or [])
             if "--type=renderer" in cl and "ms-playwright" in cl:
                 rss = max(rss, p.info["memory_info"].rss)
-        self.peak = max(self.peak, rss)
+        if rss > self.peak:
+            self.peak, self.peak_at = rss, cmd.strip()[:80]
 
     def close(self):
         self.ctx.close()
@@ -281,17 +291,32 @@ def main():
                 tab = Tab(b, url, k, cpu=4)
                 boots.append(round(tab.boot_ms / 1000, 1))
                 tab.close()
-            tab = Tab(b, url, k, cpu=1)
-            entry = {"boot_s_cpu4x": boots, "boot_s_cpu1x": round(tab.boot_ms / 1000, 1), "check_channel_path": tab.path, "netem": netem(tab)}
-            entry["lessons"] = lessons(tab)
-            entry["csp_violations"] = tab.page.evaluate("window.vf.csp")
-            entry["peak_tab_rss_mb"] = round(tab.peak / 1e6)
-            tab.close()
+            entry = {"boot_s_cpu4x": boots}
+            mem = []
+            for i in range(RUNS):
+                tab = Tab(b, url, k, cpu=1)
+                net, les = netem(tab), lessons(tab)
+                if i == 0:
+                    entry.update(boot_s_cpu1x=round(tab.boot_ms / 1000, 1), check_channel_path=tab.path, netem=net, lessons=les)
+                    entry["csp_violations"] = tab.page.evaluate("window.vf.csp")
+                else:
+                    entry["csp_violations"] += tab.page.evaluate("window.vf.csp")
+                mem.append({"peak_tab_rss_mb": round(tab.peak / 1e6), "at": tab.peak_at})
+                tab.close()
+            peak = max(m["peak_tab_rss_mb"] for m in mem)
+            entry["memory_runs"] = mem
+            entry["peak_tab_rss_mb"] = peak  # the pass mark: highest of the runs
+            entry["memory_budget_mb"] = BUDGET_MB
+            entry["memory_ok"] = peak <= BUDGET_MB
             R["kernels"][k] = entry
             OUT.write_text(json.dumps(R, indent=1))
         b.close()
     OUT.write_text(json.dumps(R, indent=1))
     print(json.dumps(R, indent=1)[:6000])
+    over = [k for k, e in R["kernels"].items() if not e["memory_ok"]]
+    if over:
+        print(f"FAIL: highest tab peak of {RUNS} runs is over {BUDGET_MB} MB for {over}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
