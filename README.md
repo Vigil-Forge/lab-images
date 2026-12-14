@@ -7,7 +7,7 @@ This repository holds only:
 - `br2-external/`: the [Buildroot](https://buildroot.org) configuration (two defconfigs, kernel configurations, root-filesystem overlays, one patch to shadow, and two package recipes: netcat-openbsd, used by the network image, and ufw, kept from v0.1.1 and not used);
 - `seabios/seabios.config`: the [SeaBIOS](https://www.seabios.org) configuration v86 uses (copied from v86), for the BIOS the guest boots with;
 - `.github/workflows/build.yml`: the workflow that builds both images and the BIOS on GitHub Actions and publishes them as one release;
-- `measure/net/`: the browser measurement for the network image (boot time, download size, memory, `tc netem` accuracy, the lessons' mechanics), run on a release's files;
+- `measure/net/`: the browser measurement for the network image (boot time, download size, memory, `tc netem` accuracy, the lessons' mechanics), run on a release's files. Memory passes when the highest tab peak of 3 runs is at most 700 MB (it exits 1 otherwise);
 - this README.
 
 Images are never built on a laptop. Every published image comes from the workflow and carries a build attestation.
