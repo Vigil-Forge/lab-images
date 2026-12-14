@@ -1,0 +1,9 @@
+# Lesson 10: a branch and HQ over two WAN links; a sniffer watches wan1.
+machine branch-a
+machine hq
+switch wan1
+switch wan2
+port branch-a w1 wan1 198.51.100.1/24
+port hq w1 wan1 198.51.100.2/24
+port branch-a w2 wan2 203.0.113.1/24
+port hq w2 wan2 203.0.113.2/24

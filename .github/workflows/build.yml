@@ -19,7 +19,7 @@
 # verify and test never enter the release environment and stay read-only.
 name: build
 # Shown as the run's title, also on the approval screen.
-run-name: "${{ inputs.mode }} ${{ inputs.version }} from ${{ github.ref_name }}"
+run-name: "${{ inputs.mode }} ${{ inputs.version }} ${{ inputs.defconfig }} from ${{ github.ref_name }}"
 
 on:
   workflow_dispatch:
@@ -34,6 +34,12 @@ on:
         default: release
         type: choice
         options: [release, verify, test]
+      defconfig:
+        description: "SPIKE branch only: which image to build (net images: mode=test only)"
+        required: true
+        default: vigilforge_lab_defconfig
+        type: choice
+        options: [vigilforge_lab_defconfig, vigilforge_labnet_defconfig, vigilforge_labnet_frr_defconfig]
 
 # Read-only by default; only the release job gets more (build, and so
 # verify and test, keep this).
@@ -62,6 +68,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           MODE: ${{ inputs.mode }}
+          DEFCONFIG: ${{ inputs.defconfig }}
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must look like v1.2.3"; exit 1; }
@@ -74,6 +81,7 @@ jobs:
             echo "::error::tag $VERSION already exists without a release; check who created it"; exit 1
           fi
           if [[ "$MODE" == verify && "$exists" == no ]]; then echo "::error::release $VERSION does not exist"; exit 1; fi
+          if [[ "$DEFCONFIG" != vigilforge_lab_defconfig && "$MODE" != test ]]; then echo "::error::the net images are a spike: mode=test only"; exit 1; fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       # verify rebuilds the commit the release was made from (its tag).
@@ -100,8 +108,18 @@ jobs:
           echo "${BR_SHA256}  buildroot.tar.xz" | sha256sum -c -
           tar -xJf buildroot.tar.xz
 
+      # Spike: the Wi-Fi capture for lesson 3 is generated (deterministic) and
+      # checked against its recorded SHA-256, then shipped in the net image.
+      - name: Generate office.pcap (net spike)
+        if: inputs.defconfig != 'vigilforge_lab_defconfig'
+        run: |
+          mkdir -p br2-external/board/v86-net/rootfs-overlay/usr/share/vflab
+          python3 spike/net/make-office-pcap.py --check br2-external/board/v86-net/rootfs-overlay/usr/share/vflab/office.pcap
+
       - name: Configure
-        run: make -C "buildroot-${BR_VERSION}" O="$PWD/out" BR2_EXTERNAL="$PWD/br2-external" vigilforge_lab_defconfig
+        env:
+          DEFCONFIG: ${{ inputs.defconfig }}
+        run: make -C "buildroot-${BR_VERSION}" O="$PWD/out" BR2_EXTERNAL="$PWD/br2-external" "$DEFCONFIG"
 
       - name: Build
         run: |
@@ -134,8 +152,14 @@ jobs:
       - name: Package
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          DEFCONFIG: ${{ inputs.defconfig }}
         run: |
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          # Spike: net images get their own name, so they can't be taken for the Linux one.
+          case "$DEFCONFIG" in
+            vigilforge_labnet_defconfig) VERSION="net-${VERSION}" ;;
+            vigilforge_labnet_frr_defconfig) VERSION="netfrr-${VERSION}" ;;
+          esac
           mkdir dist
           cp out/images/bzImage "dist/vflab-${VERSION}.bzImage"
           cp out/images/rootfs.cpio "dist/vflab-${VERSION}.cpio"
@@ -151,6 +175,25 @@ jobs:
           (cd dist && sha256sum vflab-* > SHA256SUMS)
           cat dist/SHA256SUMS
           ls -lh dist
+
+      # Spike: the same net kernel at HZ=250 and HZ=1000, to measure tc netem
+      # accuracy and boot time against the default HZ=100. Kernel only: the
+      # root filesystem is the same.
+      - name: Kernel HZ variants (net spike)
+        if: inputs.defconfig == 'vigilforge_labnet_defconfig'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          for hz in 250 1000; do
+            sed -i "s|^BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE=.*|BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE=\"$PWD/br2-external/board/v86-net/linux-hz${hz}.defconfig\"|" out/.config
+            make -C out linux-reconfigure
+            make -C out
+            grep -x "CONFIG_HZ=${hz}" out/build/linux-*/.config
+            cp out/images/bzImage "dist/vflab-net-${VERSION}-hz${hz}.bzImage"
+          done
+          (cd dist && sha256sum vflab-* > SHA256SUMS)
+          cat dist/SHA256SUMS
 
       # What the reviewer checks before approving a release (run page, Summary).
       - name: Summary

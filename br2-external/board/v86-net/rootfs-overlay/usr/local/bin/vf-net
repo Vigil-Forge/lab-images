@@ -1,0 +1,77 @@
+#!/bin/sh
+# vf-net: build the lab's machines and cables inside this one guest.
+#   vf-net up FILE   build the topology in FILE (see /usr/share/vflab/topo/)
+#   vf-net down      remove every machine and switch
+#   vf-net ls        list the machines
+# A machine is a network namespace: its own interfaces, addresses, routes and
+# firewall. A switch is a bridge in the guest itself. A cable is a veth pair.
+# Topology lines ('#' starts a comment):
+#   machine NAME
+#   switch NAME [vlan]                (vlan: VLAN filtering on)
+#   port MACHINE IF SWITCH [ADDR...]  cable from MACHINE's IF to SWITCH
+#   wire M1 IF1 M2 IF2                cable between two machines
+#   addr MACHINE IF ADDR              one more address
+#   route MACHINE ARGS...             ip route add ARGS, inside MACHINE
+#   forward MACHINE                   MACHINE routes IPv4 and IPv6
+#   run MACHINE CMD...                start CMD inside MACHINE, in the background
+set -eu
+STATE=/run/vflab-net
+in_ns() { m="$1"; shift; ip netns exec "$m" "$@"; }
+sysset() { in_ns "$1" sh -c "echo $3 > /proc/sys/$2"; }
+up_if() { ip -n "$1" link set "$2" up; }
+addrs() { m="$1"; i="$2"; shift 2; for a in "$@"; do ip -n "$m" addr add "$a" dev "$i" nodad 2>/dev/null || ip -n "$m" addr add "$a" dev "$i"; done; }
+n=0
+next() { n=$((n + 1)); echo "vfp$n"; }
+
+do_line() {
+	set -- $1
+	[ $# -gt 0 ] || return 0
+	cmd="$1"; shift
+	case "$cmd" in
+	machine)
+		ip netns add "$1"
+		ip -n "$1" link set lo up
+		sysset "$1" net/ipv6/conf/all/accept_dad 0
+		sysset "$1" net/ipv6/conf/default/accept_dad 0
+		echo "$1" >> "$STATE/machines" ;;
+	switch)
+		ip link add "$1" type bridge
+		[ "${2:-}" = vlan ] && ip link set "$1" type bridge vlan_filtering 1
+		ip link set "$1" up
+		echo "$1" >> "$STATE/switches" ;;
+	port)
+		m="$1"; i="$2"; sw="$3"; shift 3; p="$(next)"
+		ip link add "$p" type veth peer name "$i" netns "$m"
+		ip link set "$p" master "$sw" up
+		up_if "$m" "$i"; addrs "$m" "$i" "$@" ;;
+	wire)
+		p="$(next)"
+		ip link add "$p" type veth peer name "$2" netns "$1"
+		ip link set "$p" netns "$3"
+		ip -n "$3" link set "$p" name "$4"
+		up_if "$1" "$2"; up_if "$3" "$4" ;;
+	addr) addrs "$1" "$2" "$3" ;;
+	route) m="$1"; shift; ip -n "$m" route add "$@" ;;
+	forward)
+		sysset "$1" net/ipv4/ip_forward 1
+		sysset "$1" net/ipv6/conf/all/forwarding 1 ;;
+	run) m="$1"; shift; in_ns "$m" "$@" </dev/null >/dev/null 2>&1 & ;;
+	*) echo "vf-net: unknown line: $cmd $*" >&2; exit 1 ;;
+	esac
+}
+
+case "${1:-}" in
+up)
+	[ -r "${2:-}" ] || { echo "usage: vf-net up FILE" >&2; exit 1; }
+	mkdir -p "$STATE"
+	while IFS= read -r line || [ -n "$line" ]; do
+		line="${line%%#*}"
+		do_line "$line"
+	done < "$2" ;;
+down)
+	[ -f "$STATE/machines" ] && while read -r m; do ip netns pids "$m" 2>/dev/null | xargs -r kill 2>/dev/null; ip netns del "$m"; done < "$STATE/machines"
+	[ -f "$STATE/switches" ] && while read -r s; do ip link del "$s"; done < "$STATE/switches"
+	rm -rf "$STATE" ;;
+ls) ip netns list ;;
+*) echo "usage: vf-net up FILE | down | ls" >&2; exit 1 ;;
+esac
