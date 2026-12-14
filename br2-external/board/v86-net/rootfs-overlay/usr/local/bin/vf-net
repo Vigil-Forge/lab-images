@@ -21,7 +21,9 @@ sysset() { in_ns "$1" sh -c "echo $3 > /proc/sys/$2"; }
 up_if() { ip -n "$1" link set "$2" up; }
 addrs() { m="$1"; i="$2"; shift 2; for a in "$@"; do ip -n "$m" addr add "$a" dev "$i" nodad 2>/dev/null || ip -n "$m" addr add "$a" dev "$i"; done; }
 n=0
-next() { n=$((n + 1)); echo "vfp$n"; }
+# Sets p to the next free root-side cable name. Not "$(next)": that runs in a
+# subshell, n never grows, and the second cable fails with "File exists".
+next() { n=$((n + 1)); p="vfp$n"; }
 
 do_line() {
 	set -- $1
@@ -40,12 +42,12 @@ do_line() {
 		ip link set "$1" up
 		echo "$1" >> "$STATE/switches" ;;
 	port)
-		m="$1"; i="$2"; sw="$3"; shift 3; p="$(next)"
+		m="$1"; i="$2"; sw="$3"; shift 3; next
 		ip link add "$p" type veth peer name "$i" netns "$m"
 		ip link set "$p" master "$sw" up
 		up_if "$m" "$i"; addrs "$m" "$i" "$@" ;;
 	wire)
-		p="$(next)"
+		next
 		ip link add "$p" type veth peer name "$2" netns "$1"
 		ip link set "$p" netns "$3"
 		ip -n "$3" link set "$p" name "$4"

@@ -1,0 +1,277 @@
+{
+ "files": {
+  "vflab-hz1000.bzImage": {
+   "raw_mb": 2.34,
+   "gzip9_mb": 2.14
+  },
+  "vflab-hz250.bzImage": {
+   "raw_mb": 2.34,
+   "gzip9_mb": 2.14
+  },
+  "vflab.bzImage": {
+   "raw_mb": 2.34,
+   "gzip9_mb": 2.14
+  },
+  "vflab.cpio": {
+   "raw_mb": 14.41,
+   "gzip9_mb": 6.08
+  }
+ },
+ "kernels": {
+  "vflab.bzImage": {
+   "boot_s_cpu4x": [
+    7.0,
+    7.0,
+    7.4
+   ],
+   "boot_s_cpu1x": 2.5,
+   "path_in_harness_shell": "/sbin:/usr/sbin:/bin:/usr/bin",
+   "netem": {
+    "cpu1x": {
+     "baseline": {
+      "loss_pct": 0,
+      "min": 0.6,
+      "avg": 0.995,
+      "max": 3.2
+     },
+     "delay_20ms": {
+      "loss_pct": 0,
+      "min": 28.6,
+      "avg": 30.525,
+      "max": 31.1
+     },
+     "delay_80ms": {
+      "loss_pct": 0,
+      "min": 81.4,
+      "avg": 89.9,
+      "max": 91.4
+     },
+     "loss_10pct": {
+      "loss_pct": 6,
+      "min": 0.6,
+      "avg": 0.973,
+      "max": 2.4
+     }
+    },
+    "cpu4x": {
+     "baseline": {
+      "loss_pct": 0,
+      "min": 2.1,
+      "avg": 2.89,
+      "max": 4.2
+     },
+     "delay_20ms": {
+      "loss_pct": 0,
+      "min": 27.2,
+      "avg": 31.63,
+      "max": 39.2
+     },
+     "delay_80ms": {
+      "loss_pct": 0,
+      "min": 89.8,
+      "avg": 93.965,
+      "max": 122.3
+     },
+     "loss_10pct": {
+      "loss_pct": 10,
+      "min": 1.9,
+      "avg": 3.075,
+      "max": 13.2
+     }
+    }
+   },
+   "lessons": {
+    "interfaces_in_guest": [
+     "lo",
+     "sit0"
+    ],
+    "kernel": "7.1.13",
+    "meminfo_before_kb": 153580,
+    "ipv6": {
+     "up": {
+      "out": "LISTEN 0      1      0.0.0.0:22   0.0.0.0:*\nLISTEN 0      1            *:3306       *:*\n",
+      "code": 0,
+      "ms": 1311
+     },
+     "ipv4_only_rule": {
+      "v4": 1,
+      "v6": 0
+     },
+     "inet_rule": {
+      "v4": 1,
+      "v6": 1,
+      "ssh_v4": 0
+     },
+     "vf_enter_hostname": "atlas-db01",
+     "meminfo_kb": 152816
+    },
+    "wan": {
+     "plaintext_seen": true,
+     "genkey_ms": 49,
+     "first_ping_over_tunnel": {
+      "code": 0,
+      "ms": 53
+     },
+     "tunnel_ping": {
+      "loss_pct": 0,
+      "min": 1.7,
+      "avg": 2.825,
+      "max": 8.1
+     },
+     "plaintext_seen_through_tunnel": false,
+     "udp_51820_seen": true
+    },
+    "ospf": {
+     "convergence_s": 14.9,
+     "rss_bird_kb": [
+      "VmRSS:\t    1500 kB",
+      "VmRSS:\t    1464 kB",
+      "VmRSS:\t    1456 kB",
+      ""
+     ],
+     "rogue_default_route_on_r1_after_s": 6.3,
+     "rogue_route_gone_with_auth_after_s": 9.5,
+     "meminfo_kb": 151092,
+     "birdc_show_route_r1": "BIRD 2.15.1 ready.\nTable master4:\n192.0.2.0/28         unicast [ospf1 12:49:12.400] * I (150/10) [192.0.2.2]\n\tdev e0\n192.0.2.16/28        unicast [ospf1 12:49:17.400] * I (150/20) [192.0.2.18]\n\tvia 192.0.2.2 on e0\n198.51.100.1/32      unicast [direct1 12:49:03.311] * (240)\n\tdev lo\n                     unicast [ospf1 12:49:03.401] I (150/0) [192.0.2.1]\n\tdev lo\n198.51.100.3/32      unicast [ospf1 12:49:17.400] * I (150/20) [192.0.2.18]\n\tvia 192.0.2.2 on e0\n"
+    },
+    "wifi": {
+     "deauth_frames": "64",
+     "eapol_frames": "8",
+     "signals": "     18 -41dBm\n     11 -55dBm\n     64 -78dBm\n",
+     "sha256": "f98e118634259390e9f8684e7ad643269692773dedff450bb1931ddae04313c8"
+    }
+   },
+   "csp_violations": [],
+   "peak_tab_rss_mb": 501
+  },
+  "vflab-hz250.bzImage": {
+   "boot_s_cpu4x": [
+    7.7,
+    8.0,
+    8.1
+   ],
+   "boot_s_cpu1x": 2.7,
+   "path_in_harness_shell": "/sbin:/usr/sbin:/bin:/usr/bin",
+   "netem": {
+    "cpu1x": {
+     "baseline": {
+      "loss_pct": 0,
+      "min": 0.8,
+      "avg": 1.207,
+      "max": 2.7
+     },
+     "delay_20ms": {
+      "loss_pct": 0,
+      "min": 21.4,
+      "avg": 24.285,
+      "max": 25.3
+     },
+     "delay_80ms": {
+      "loss_pct": 0,
+      "min": 82.5,
+      "avg": 84.51,
+      "max": 85.3
+     },
+     "loss_10pct": {
+      "loss_pct": 6,
+      "min": 0.6,
+      "avg": 1.053,
+      "max": 4.3
+     }
+    },
+    "cpu4x": {
+     "baseline": {
+      "loss_pct": 0,
+      "min": 2.2,
+      "avg": 2.914,
+      "max": 4.7
+     },
+     "delay_20ms": {
+      "loss_pct": 0,
+      "min": 24.6,
+      "avg": 27.18,
+      "max": 38.6
+     },
+     "delay_80ms": {
+      "loss_pct": 0,
+      "min": 84.7,
+      "avg": 91.605,
+      "max": 114.5
+     },
+     "loss_10pct": {
+      "loss_pct": 12,
+      "min": 2.0,
+      "avg": 3.178,
+      "max": 12.3
+     }
+    }
+   },
+   "peak_tab_rss_mb": 477
+  },
+  "vflab-hz1000.bzImage": {
+   "boot_s_cpu4x": [
+    8.6,
+    8.4,
+    8.6
+   ],
+   "boot_s_cpu1x": 2.7,
+   "path_in_harness_shell": "/sbin:/usr/sbin:/bin:/usr/bin",
+   "netem": {
+    "cpu1x": {
+     "baseline": {
+      "loss_pct": 0,
+      "min": 0.6,
+      "avg": 0.791,
+      "max": 1.8
+     },
+     "delay_20ms": {
+      "loss_pct": 0,
+      "min": 21.0,
+      "avg": 21.57,
+      "max": 24.9
+     },
+     "delay_80ms": {
+      "loss_pct": 0,
+      "min": 80.8,
+      "avg": 81.705,
+      "max": 85.0
+     },
+     "loss_10pct": {
+      "loss_pct": 7,
+      "min": 0.6,
+      "avg": 0.819,
+      "max": 3.9
+     }
+    },
+    "cpu4x": {
+     "baseline": {
+      "loss_pct": 0,
+      "min": 2.4,
+      "avg": 3.14,
+      "max": 5.4
+     },
+     "delay_20ms": {
+      "loss_pct": 0,
+      "min": 22.5,
+      "avg": 25.093,
+      "max": 39.6
+     },
+     "delay_80ms": {
+      "loss_pct": 0,
+      "min": 82.6,
+      "avg": 87.28,
+      "max": 112.0
+     },
+     "loss_10pct": {
+      "loss_pct": 10,
+      "min": 2.1,
+      "avg": 2.813,
+      "max": 10.5
+     }
+    }
+   },
+   "peak_tab_rss_mb": 498
+  }
+ },
+ "vf_net_override_sha256": "cfe2236d697c29defbe8ec8387c77cb69df4a38aeeca02b0818336760a55d9db"
+}

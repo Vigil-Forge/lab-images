@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""Spike measurements for the net guest, in Chromium (Playwright).
+
+    measure.py SITE_DIR OUT_JSON
+
+SITE_DIR holds web/ (index.html, measure.js), v86 (libv86.js, v86.wasm,
+seabios.bin, vgabios.bin) and the build's files renamed vflab.cpio,
+vflab.bzImage (HZ=100), vflab-hz250.bzImage, vflab-hz1000.bzImage.
+
+Measures, per kernel: boot to ready with the CPU 4x slower; tc netem accuracy
+(20 and 80 ms delay, 10 % loss) at CPU 1x and 4x. On the HZ=100 kernel
+also: no network card; the IPv6 lesson's mechanics; WireGuard handshake and
+plaintext/ciphertext on the wire; BIRD OSPF convergence, a rogue neighbour
+and OSPF authentication; the Wi-Fi capture in tcpdump; guest and tab memory.
+"""
+import base64
+import functools
+import os
+import gzip
+import http.server
+import json
+import re
+import sys
+import threading
+import time
+from pathlib import Path
+
+import psutil
+from playwright.sync_api import sync_playwright
+
+SITE, OUT = Path(sys.argv[1]), Path(sys.argv[2])
+OVERRIDE = os.environ.get("VF_NET_OVERRIDE", "")
+R = {"files": {}, "kernels": {}}
+if OVERRIDE:
+    import hashlib
+    R["vf_net_override_sha256"] = hashlib.sha256(Path(OVERRIDE).read_bytes()).hexdigest()
+
+
+def serve():
+    class H(http.server.SimpleHTTPRequestHandler):
+        def end_headers(self):
+            # The lab page's CSP: v86 needs wasm and a blob: worker, nothing else.
+            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
+                             "worker-src 'self' blob:; connect-src 'self'; style-src 'self'")
+            super().end_headers()
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(H, directory=str(SITE)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{srv.server_address[1]}/web/index.html"
+
+
+def sizes():
+    for f in sorted(SITE.glob("vflab*")):
+        raw = f.read_bytes()
+        R["files"][f.name] = {"raw_mb": round(len(raw) / 1e6, 2), "gzip9_mb": round(len(gzip.compress(raw, 9)) / 1e6, 2)}
+
+
+class Tab:
+    def __init__(self, browser, url, kernel, cpu):
+        self.ctx = browser.new_context()
+        self.page = self.ctx.new_page()
+        self.cdp = self.ctx.new_cdp_session(self.page)
+        self.set_cpu(cpu)
+        self.peak = 0
+        self.page.goto(f"{url}?k={kernel}")
+        # Poll with evaluate (CDP, not subject to the page's CSP): Playwright's
+        # wait_for_function builds its predicate with eval, which the CSP blocks.
+        deadline = time.monotonic() + 240
+        while not self.page.evaluate("!!(window.vf && (window.vf.bootMs !== null || window.vf.error))"):
+            if time.monotonic() > deadline:
+                raise TimeoutError("guest not ready in 240 s")
+            time.sleep(0.1)
+        err = self.page.evaluate("window.vf.error")
+        if err:
+            raise RuntimeError(err)
+        self.boot_ms = self.page.evaluate("window.vf.bootMs")
+        # The harness's serial shell is not a login shell, so profile.d (which
+        # puts /usr/local/bin on PATH) never ran. Record it, then fix it here.
+        self.path_before = self.page.evaluate("window.vf.run('echo $PATH', 30000)")["out"].strip()
+        # VF_NET_OVERRIDE: replace /usr/local/bin/vf-net in the running guest
+        # (to measure a fix before the next build). Recorded in the results.
+        if OVERRIDE:
+            b64 = base64.b64encode(Path(OVERRIDE).read_bytes()).decode()
+            # The guest tty cuts a line at 4 KB: send it in pieces.
+            self.run(": > /tmp/vf-net.b64")
+            for i in range(0, len(b64), 2000):
+                self.run(f"echo {b64[i:i + 2000]} >> /tmp/vf-net.b64")
+            r = self.run("base64 -d /tmp/vf-net.b64 > /usr/local/bin/vf-net && chmod 755 /usr/local/bin/vf-net && sha256sum /usr/local/bin/vf-net")
+            assert r["code"] == 0 and r["out"].split()[0] == R["vf_net_override_sha256"], r
+
+    def set_cpu(self, rate):
+        self.cdp.send("Emulation.setCPUThrottlingRate", {"rate": rate})
+
+    def run(self, cmd, timeout=180_000):
+        # vf-check-agent runs each command in a fresh shell, so set PATH every time.
+        # Trailing newline: a heredoc's terminator must end its own line.
+        cmd = "export PATH=/usr/local/bin:$PATH; " + cmd + "\n"
+        r = self.page.evaluate("([c, t]) => window.vf.run(c, t)", [cmd, timeout])
+        self.sample()
+        return r
+
+    def sample(self):
+        rss = 0
+        for p in psutil.process_iter(["cmdline", "memory_info"]):
+            cl = " ".join(p.info["cmdline"] or [])
+            if "--type=renderer" in cl and "ms-playwright" in cl:
+                rss = max(rss, p.info["memory_info"].rss)
+        self.peak = max(self.peak, rss)
+
+    def close(self):
+        self.ctx.close()
+
+
+def ping_stats(out):
+    m = re.search(r"(\d+)% packet loss", out)
+    loss = int(m.group(1)) if m else None
+    m = re.search(r"min/avg/max = ([\d.]+)/([\d.]+)/([\d.]+)", out)
+    return {"loss_pct": loss, "min": float(m.group(1)), "avg": float(m.group(2)), "max": float(m.group(3))} if m else {"loss_pct": loss}
+
+
+def netem(tab):
+    res = {}
+    t = tab.run("vf-net up /usr/share/vflab/topo/wan.topo && echo up")
+    assert t["code"] == 0, t
+    for cpu in (1, 4):
+        tab.set_cpu(cpu)
+        row = {"baseline": ping_stats(tab.run("ip netns exec branch-a ping -c 20 -i 0.2 -q 198.51.100.2")["out"])}
+        for d in (20, 80):
+            tab.run(f"ip netns exec branch-a tc qdisc replace dev w1 root netem delay {d}ms")
+            row[f"delay_{d}ms"] = ping_stats(tab.run("ip netns exec branch-a ping -c 20 -i 0.2 -q 198.51.100.2")["out"])
+        tab.run("ip netns exec branch-a tc qdisc replace dev w1 root netem loss 10%")
+        row["loss_10pct"] = ping_stats(tab.run("ip netns exec branch-a ping -c 100 -i 0.05 -q 198.51.100.2")["out"])
+        tab.run("ip netns exec branch-a tc qdisc del dev w1 root")
+        res[f"cpu{cpu}x"] = row
+    tab.set_cpu(1)
+    tab.run("vf-net down")
+    return res
+
+
+def lessons(tab):
+    L = {}
+    L["interfaces_in_guest"] = tab.run("ls /sys/class/net")["out"].split()
+    L["kernel"] = tab.run("uname -r")["out"].strip()
+    L["meminfo_before_kb"] = int(re.search(r"MemAvailable:\s+(\d+)", tab.run("cat /proc/meminfo")["out"]).group(1))
+
+    # Lesson 5: IPv6 left open by an IPv4-only firewall, then fixed with one inet table.
+    s = {}
+    s["up"] = tab.run("vf-net up /usr/share/vflab/topo/ipv6.topo && sleep 1 && ip netns exec atlas-db01 ss -tlnH")
+    v4 = "ip netns exec atlas-scanner nc -zv -w2 192.0.2.10 3306"
+    v6 = "ip netns exec atlas-scanner nc -6 -zv -w2 2001:db8:10::10 3306"
+    ssh = "ip netns exec atlas-scanner nc -zv -w2 192.0.2.10 22"
+    tab.run("ip netns exec atlas-db01 nft -f - <<'X'\ntable ip f {\n chain in { type filter hook input priority 0; policy accept; tcp dport 3306 drop; }\n}\nX")
+    s["ipv4_only_rule"] = {"v4": tab.run(v4)["code"], "v6": tab.run(v6)["code"]}
+    tab.run("ip netns exec atlas-db01 nft flush ruleset")
+    tab.run("ip netns exec atlas-db01 nft -f - <<'X'\ntable inet f {\n chain in { type filter hook input priority 0; policy accept; tcp dport 3306 drop; }\n}\nX")
+    s["inet_rule"] = {"v4": tab.run(v4)["code"], "v6": tab.run(v6)["code"], "ssh_v4": tab.run(ssh)["code"]}
+    s["vf_enter_hostname"] = tab.run("echo 'hostname; exit' | vf-enter atlas-db01")["out"].strip()
+    s["meminfo_kb"] = int(re.search(r"MemAvailable:\s+(\d+)", tab.run("cat /proc/meminfo")["out"]).group(1))
+    tab.run("vf-net down")
+    L["ipv6"] = s
+
+    # Lesson 10: plaintext on the WAN, then a WireGuard tunnel.
+    w = {}
+    tab.run("vf-net up /usr/share/vflab/topo/wan.topo")
+    sniff = "timeout 6 tcpdump -nAi wan1 -c 20 2>/dev/null > /tmp/sniff & sleep 1; "
+    w["plaintext_seen"] = "ATLAS-PAYROLL" in tab.run(
+        "ip netns exec hq nc -l -p 9000 >/dev/null & " + sniff +
+        "echo ATLAS-PAYROLL | ip netns exec branch-a nc -w1 198.51.100.2 9000; sleep 6; cat /tmp/sniff")["out"]
+    keys = tab.run("for m in branch-a hq; do wg genkey > /tmp/$m.key; wg pubkey < /tmp/$m.key > /tmp/$m.pub; done; echo ok")
+    w["genkey_ms"] = keys["ms"]
+    tab.run("for m in branch-a hq; do ip -n $m link add wg0 type wireguard; done;"
+            "ip netns exec branch-a wg set wg0 private-key /tmp/branch-a.key listen-port 51820 peer $(cat /tmp/hq.pub) endpoint 198.51.100.2:51820 allowed-ips 192.0.2.2/32;"
+            "ip netns exec hq wg set wg0 private-key /tmp/hq.key listen-port 51820 peer $(cat /tmp/branch-a.pub) endpoint 198.51.100.1:51820 allowed-ips 192.0.2.1/32;"
+            "ip -n branch-a addr add 192.0.2.1/32 dev wg0; ip -n hq addr add 192.0.2.2/32 dev wg0;"
+            "ip -n branch-a link set wg0 up; ip -n hq link set wg0 up;"
+            "ip -n branch-a route add 192.0.2.2/32 dev wg0; ip -n hq route add 192.0.2.1/32 dev wg0")
+    hs = tab.run("ip netns exec branch-a ping -c 1 -W 10 192.0.2.2")
+    w["first_ping_over_tunnel"] = {"code": hs["code"], "ms": hs["ms"]}
+    w["tunnel_ping"] = ping_stats(tab.run("ip netns exec branch-a ping -c 10 -i 0.2 -q 192.0.2.2")["out"])
+    out = tab.run("ip netns exec hq nc -l -p 9001 >/dev/null & " + sniff +
+                  "echo ATLAS-PAYROLL | ip netns exec branch-a nc -w1 192.0.2.2 9001; sleep 6; cat /tmp/sniff")["out"]
+    w["plaintext_seen_through_tunnel"] = "ATLAS-PAYROLL" in out
+    w["udp_51820_seen"] = "51820" in out
+    tab.run("vf-net down")
+    L["wan"] = w
+
+    # Lesson 9: OSPF with BIRD; convergence, a rogue neighbour, then authentication.
+    o = {}
+    tab.run("vf-net up /usr/share/vflab/topo/ospf.topo")
+    conf = ("router id {rid};\nprotocol device {{}}\nprotocol direct {{ ipv4; interface \"lo\"; }}\n"
+            "protocol kernel {{ ipv4 {{ export all; }}; }}\n{extra}"
+            "protocol ospf v2 {{ ipv4 {{ import all; export {export}; }}; area 0 {{ interface \"e*\" {{ hello 2; dead 8; {auth} }}; "
+            "interface \"lo\" {{ stub yes; }}; }}; }}\n")
+    def write(name, text):
+        tab.run(f"mkdir -p /etc/vflab && cat > /etc/vflab/{name}.conf <<'X'\n{text}X")
+    for n, rid in (("r1", "192.0.2.1"), ("r2", "192.0.2.2"), ("r3", "192.0.2.18")):
+        write(n, conf.format(rid=rid, extra="", export="all", auth=""))
+    t = time.time()
+    tab.run("for r in r1 r2 r3; do ip netns exec $r bird -c /etc/vflab/$r.conf -s /run/bird-$r.ctl; done")
+    conv = None
+    for _ in range(90):
+        if "198.51.100.3" in tab.run("ip -n r1 route")["out"]:
+            conv = round(time.time() - t, 1)
+            break
+        time.sleep(1)
+    o["convergence_s"] = conv
+    o["rss_bird_kb"] = tab.run("for p in $(pidof bird); do grep VmRSS /proc/$p/status; done")["out"].split("\n")
+    write("rogue", conf.format(rid="192.0.2.30", extra="protocol static { ipv4; route 0.0.0.0/0 blackhole; }\n",
+                               export="all", auth=""))
+    tab.run("ip netns exec rogue bird -c /etc/vflab/rogue.conf -s /run/bird-rogue.ctl")
+    poisoned = None
+    t = time.time()
+    for _ in range(60):
+        if "default" in tab.run("ip -n r1 route")["out"]:
+            poisoned = round(time.time() - t, 1)
+            break
+        time.sleep(1)
+    o["rogue_default_route_on_r1_after_s"] = poisoned
+    auth = 'authentication cryptographic; password "atlas-ospf-key" { algorithm hmac sha256; };'
+    for n, rid in (("r1", "192.0.2.1"), ("r2", "192.0.2.2"), ("r3", "192.0.2.18")):
+        write(n, conf.format(rid=rid, extra="", export="all", auth=auth))
+        tab.run(f"birdc -s /run/bird-{n}.ctl configure")
+    cleared = None
+    t = time.time()
+    for _ in range(60):
+        r = tab.run("ip -n r1 route")["out"]
+        if "default" not in r and "198.51.100.3" in r:
+            cleared = round(time.time() - t, 1)
+            break
+        time.sleep(1)
+    o["rogue_route_gone_with_auth_after_s"] = cleared
+    o["meminfo_kb"] = int(re.search(r"MemAvailable:\s+(\d+)", tab.run("cat /proc/meminfo")["out"]).group(1))
+    o["birdc_show_route_r1"] = tab.run("birdc -s /run/bird-r1.ctl show route")["out"][-600:]
+    tab.run("vf-net down")
+    L["ospf"] = o
+
+    # Lesson 3: the Wi-Fi capture.
+    c = {}
+    c["deauth_frames"] = tab.run("tcpdump -nn -r /usr/share/vflab/office.pcap 'wlan type mgt subtype deauth' 2>/dev/null | wc -l")["out"].strip()
+    c["eapol_frames"] = tab.run("tcpdump -nn -r /usr/share/vflab/office.pcap 'ether proto 0x888e' 2>/dev/null | wc -l")["out"].strip()
+    c["signals"] = tab.run("tcpdump -nn -e -r /usr/share/vflab/office.pcap 2>/dev/null | grep -o -- '-[0-9]*dBm' | sort | uniq -c")["out"]
+    c["sha256"] = tab.run("sha256sum /usr/share/vflab/office.pcap")["out"].split()[0]
+    L["wifi"] = c
+    return L
+
+
+def main():
+    sizes()
+    url = serve()
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        for k in ("vflab.bzImage", "vflab-hz250.bzImage", "vflab-hz1000.bzImage"):
+            if not (SITE / k).exists():
+                continue
+            boots = []
+            for _ in range(3):
+                tab = Tab(b, url, k, cpu=4)
+                boots.append(round(tab.boot_ms / 1000, 1))
+                tab.close()
+            tab = Tab(b, url, k, cpu=1)
+            entry = {"boot_s_cpu4x": boots, "boot_s_cpu1x": round(tab.boot_ms / 1000, 1), "path_in_harness_shell": tab.path_before, "netem": netem(tab)}
+            if k == "vflab.bzImage":
+                entry["lessons"] = lessons(tab)
+                entry["csp_violations"] = tab.page.evaluate("window.vf.csp")
+            entry["peak_tab_rss_mb"] = round(tab.peak / 1e6)
+            tab.close()
+            R["kernels"][k] = entry
+            OUT.write_text(json.dumps(R, indent=1))
+        b.close()
+    OUT.write_text(json.dumps(R, indent=1))
+    print(json.dumps(R, indent=1)[:6000])
+
+
+if __name__ == "__main__":
+    main()
